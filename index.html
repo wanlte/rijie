@@ -844,7 +844,7 @@ function openCloud(){
 /* ===================== 派生 ===================== */
 function byId(id){ return state.tasks.filter(function(t){ return t.id===id; })[0]; }
 function goalById(id){ return state.goals.filter(function(g){ return g.id===id; })[0]; }
-function goalName(id){ var g=goalById(id); return g ? g.name : '未归类'; }
+function goalName(id){ var g=goalById(id); return g ? g.name : (id?'未归类':'独立任务'); }
 function dayTasks(ds){ return state.tasks.filter(function(t){ return t.planDate===ds; }); }
 function todayTasks(){ return dayTasks(TODAY); }
 function poolTasks(){ return state.tasks.filter(function(t){ return !t.planDate; }); }
@@ -1139,14 +1139,20 @@ function renderToday(){
   else if(viewDate<TODAY) lead='计划需要调整，不代表你不行。选一件，改到更合适的时间。';
   else lead='只做眼前这一小步。做完一件，就可以停一下。';
 
+  var dayAdd = openAdd==='day:'+viewDate
+    ? '<div class="st-form" style="margin:10px 0 2px"><input class="st-in" id="dayName" placeholder="直接写一件要做的事，可不绑目标" enterkeyhint="done">' +
+        '<button class="st-ok" data-act="add-day" data-date="'+viewDate+'">加</button></div>'
+    : '<button class="add-stage" data-act="open-day-form" style="margin-top:10px"><b>＋</b>直接加一件（可不绑目标）</button>';
+
   return '<div class="vhead"><div class="eyebrow">'+(dd.getMonth()+1)+'月'+dd.getDate()+'日 · 周'+WD[dd.getDay()]+'</div>'+
     '<h1>'+dayName+'</h1><p class="vlead">'+lead+'</p></div>'+dateStrip()+
     '<div class="quota"><div class="qbar">'+seg+'</div><div class="qmeta"><span>完成 <b>'+done+'</b> / '+total+'</span>'+
     '<span>'+(total?'预计 '+fmtMins(totalMins(viewDate)):'未安排')+'</span></div></div>'+
     (isToday&&missed.length?'<div class="soft-note"><b>有 '+missed.length+' 件事还没完成，不用急着补。</b>计划可以变，你没被扣分。挑一件重新安排，或者先把它缩小。</div>':'')+
     '<div class="encourage"><p>'+esc(CHEERS[cheerIndex%CHEERS.length])+'</p><button data-act="next-cheer">换一句</button></div>'+
+    dayAdd+
     (total?'<div class="seclabel"><span>'+dayName+'清单</span><em>'+(done===total?'已完成':'按自己的节奏来')+'</em></div>'+rows:
-      emptyBox('',dayName+'留点空白','空白也可以是休息。想安排时，从目标里挑一件小事。','<button class="btn" data-act="goto" data-view="goals">去选一件事</button>'))+ticket;
+      emptyBox('',dayName+'留点空白','空白也可以是休息。想安排时，直接加一件，或从目标里挑一件小事。','<button class="btn" data-act="goto" data-view="goals">去目标里挑</button>'))+ticket;
 }
 
 /* ---------- 拆解 ---------- */
@@ -1811,6 +1817,18 @@ document.addEventListener('click',function(e){
       var pin2=$('ptName'); if(pin2) pin2.focus();
       toast('加上了');
       break;
+    case 'open-day-form':
+      openAdd='day:'+viewDate; pendingDel=null; render();
+      var din=$('dayName'); if(din) din.focus();
+      break;
+    case 'add-day':
+      var dtx=val('dayName'), ddate=el.getAttribute('data-date')||viewDate;
+      if(!dtx){ toast('先写一件要做的事'); return; }
+      state.tasks.push({ id:uid('t'), g:'', stage:'', title:dtx, mins:30,
+        first:'先做最小的一步', slot:'today', planDate:ddate, doneDate:'', done:false, steps:[], deps:[], from:'manual' });
+      save(); openAdd='day:'+ddate; render(); toast('加到这一天了，不绑目标也算数');
+      var din2=$('dayName'); if(din2) din2.focus();
+      break;
     case 'rename-stage':
       openStage=el.getAttribute('data-sid'); openAdd='rename:'+openStage; pendingDel=null; render();
       var rni=$('renameStage'); if(rni){ rni.focus(); rni.select(); }
@@ -1929,6 +1947,7 @@ document.addEventListener('keydown',function(e){
   var kid=e.target.id;
   if(kid==='goalText'){ decompose(); return; }
   if(kid==='ptName'){ e.preventDefault(); var b1=document.querySelector('[data-act="add-pt"]'); if(b1) b1.click(); return; }
+  if(kid==='dayName'){ e.preventDefault(); var b6=document.querySelector('[data-act="add-day"]'); if(b6) b6.click(); return; }
   if(kid==='stName'){ e.preventDefault(); var b2=document.querySelector('[data-act="add-stage"]'); if(b2) b2.click(); return; }
   if(kid==='subName'){ e.preventDefault(); var b5=document.querySelector('[data-act="add-sub-stage"]'); if(b5) b5.click(); return; }
   if(kid==='renameStage'){ e.preventDefault(); var b3=document.querySelector('[data-act="save-stage-name"]'); if(b3) b3.click(); return; }
