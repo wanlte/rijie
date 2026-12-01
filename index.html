@@ -678,6 +678,17 @@ function blank(){
   return { today:TODAY, points:0, checks:[], weekLog:{}, note:'', goals:[], tasks:[],
     lastRun:null, history:[], journal:[], startedAt:TODAY, goalSort:'manual' };
 }
+var cloudHasData=false;
+function isEmptyState(s){
+  return !s || (!(s.goals&&s.goals.length) && !(s.tasks&&s.tasks.length) &&
+    !(s.history&&s.history.length) && !(s.journal&&s.journal.length));
+}
+function timeRange(t){
+  if(t.ts&&t.te) return t.ts+'–'+t.te;
+  if(t.ts) return t.ts+' 起';
+  if(t.te) return '至 '+t.te;
+  return '';
+}
 function fixState(s){
   if(!s || typeof s!=='object') return null;
   s.today = s.today || TODAY;
@@ -702,6 +713,8 @@ function fixState(s){
     t.stage = t.stage || '';
     t.steps = Array.isArray(t.steps) ? t.steps : [];
     t.first = t.first || '先做最开头那一点';
+    t.ts = t.ts || '';
+    t.te = t.te || '';
     t.mins = parseInt(t.mins,10)>0 ? parseInt(t.mins,10) : 30;
     if(!t.planDate){
       if(t.slot==='today') t.planDate=s.today;
@@ -774,6 +787,7 @@ function sbHead(extra){
 }
 function pushCloud(){
   if(!cloud) return Promise.resolve(false);
+  if(cloudHasData && isEmptyState(state)) return Promise.resolve(false);
   setSyn('busy');
   state._t=new Date().toISOString();
   try{ localStorage.setItem(LS,JSON.stringify(state)); }catch(e){}
@@ -783,6 +797,7 @@ function pushCloud(){
     body:JSON.stringify([{id:'main',data:state,updated_at:state._t}])
   }).then(function(r){
     if(!r.ok) throw new Error('HTTP '+r.status);
+    if(!isEmptyState(state)) cloudHasData=true;
     setSyn('ok'); return true;
   }).catch(function(e){ setSyn('err'); console.warn('云上传失败',e); return false; });
 }
@@ -792,7 +807,7 @@ function pullCloud(){
   return fetch(sbUrl()+'?id=eq.main&select=data,updated_at',{headers:sbHead()})
     .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
     .then(function(rows){ return (rows&&rows[0])?rows[0]:null; })
-    .catch(function(e){ setSyn('err'); console.warn('云读取失败',e); return null; });
+    .catch(function(e){ setSyn('err'); console.warn('云读取失败',e); return {__err:true}; });
 }
 function schedulePush(){
   if(!cloud) return;
@@ -811,11 +826,19 @@ function bootCloud(){
   if(!cloud){ setSyn('off'); return; }
   setSyn('busy');
   pullCloud().then(function(row){
+    if(row && row.__err){ setSyn('err'); toast('云端连不上，先用本地数据，不会上传'); return; }
     if(!row || !row.data){ pushCloud(); return; }
-    var rt=row.data._t||row.updated_at||'';
+    var cd=row.data;
+    cloudHasData=!isEmptyState(cd);
+    var rt=cd._t||row.updated_at||'';
     var lt=state._t||'';
+    if(isEmptyState(state) && cloudHasData){
+      if(applyRemote(cd)){ setSyn('ok'); toast('已从云端恢复'); } else setSyn('ok');
+      return;
+    }
+    if(!cloudHasData && !isEmptyState(state)){ pushCloud(); return; }
     if(lt && lt>rt){ pushCloud(); return; }
-    if(applyRemote(row.data)){ setSyn('ok'); toast('已从云端恢复'); }
+    if(applyRemote(cd)){ setSyn('ok'); toast('已从云端恢复'); }
     else setSyn('ok');
   });
 }
@@ -1040,6 +1063,8 @@ function openEdit(id){
     '<label class="f-label" for="editTitle">任务名</label><input class="f-in" id="editTitle" value="'+esc(t.title)+'">'+
     '<div class="f-row"><div class="f-col"><label class="f-label" for="editMins">预计分钟</label><input class="f-in" id="editMins" type="number" min="5" max="600" value="'+t.mins+'"></div>'+
     '<div class="f-col"><label class="f-label" for="editDate">安排日期</label><input class="f-in" id="editDate" type="date" value="'+(t.planDate||'')+'"></div></div>'+
+    '<div class="f-row"><div class="f-col"><label class="f-label" for="editStart">开始时间（可选）</label><input class="f-in" id="editStart" type="time" value="'+(t.ts||'')+'"></div>'+
+    '<div class="f-col"><label class="f-label" for="editEnd">结束时间（可选）</label><input class="f-in" id="editEnd" type="time" value="'+(t.te||'')+'"></div></div>'+
     '<label class="f-label" for="editFirst">起手第一步</label><textarea class="f-in" id="editFirst">'+esc(t.first)+'</textarea>'+
     '<button class="btn" style="width:100%" data-act="save-edit" data-id="'+id+'">保存修改</button>'+
     (t.planDate?'<button class="sheet-x" data-act="set-plan" data-id="'+id+'" data-date="">移出日程，任务保留在阶段里</button>':''));
@@ -1086,7 +1111,8 @@ function openAdjust(id){
 
 /* ---------- 日程 ---------- */
 function renderToday(){
-  var list=dayTasks(viewDate), done=doneCount(viewDate), total=list.length;
+  var list=dayTasks(viewDate).slice().sort(function(a,b){ var ka=a.ts||'99:99', kb=b.ts||'99:99'; return ka<kb?-1:(ka>kb?1:0); });
+  var done=doneCount(viewDate), total=list.length;
   var isToday=viewDate===TODAY, full=isToday&&isFullDay();
   var dayName=isToday?'今天':dayLabel(viewDate);
   var dd=new Date(viewDate+'T12:00:00');
@@ -1108,7 +1134,7 @@ function renderToday(){
         '<div class="t-title">'+esc(t.title)+'</div>' +
         '<div class="t-first"><b>起手</b><span>'+esc(t.first)+'</span></div>' + st +
         '<div class="t-foot">' +
-          '<span>'+t.mins+' 分</span><span class="dot"></span><span>'+esc(goalName(t.g))+'</span>' +
+          '<span>'+t.mins+' 分'+(timeRange(t)?' · '+timeRange(t):'')+'</span><span class="dot"></span><span>'+esc(goalName(t.g))+'</span>' +
           '<button class="plan" data-act="edit-pt" data-id="'+t.id+'">编辑</button>' +
           '<button class="plan" data-act="open-plan" data-id="'+t.id+'">'+(t.done?'已入账':'改日期')+'</button>' +
           (!t.done?'<button data-act="open-adjust" data-id="'+t.id+'">调整方案</button>':'')+
@@ -1141,7 +1167,9 @@ function renderToday(){
 
   var dayAdd = openAdd==='day:'+viewDate
     ? '<div class="st-form" style="margin:10px 0 2px"><input class="st-in" id="dayName" placeholder="直接写一件要做的事，可不绑目标" enterkeyhint="done">' +
-        '<button class="st-ok" data-act="add-day" data-date="'+viewDate+'">加</button></div>'
+        '<button class="st-ok" data-act="add-day" data-date="'+viewDate+'">加</button></div>'+
+        '<div class="f-row" style="margin:6px 0 0"><div class="f-col"><label class="f-label" for="dayStart">开始（可选）</label><input class="f-in" id="dayStart" type="time"></div>'+
+        '<div class="f-col"><label class="f-label" for="dayEnd">结束（可选）</label><input class="f-in" id="dayEnd" type="time"></div></div>'
     : '<button class="add-stage" data-act="open-day-form" style="margin-top:10px"><b>＋</b>直接加一件（可不绑目标）</button>';
 
   return '<div class="vhead"><div class="eyebrow">'+(dd.getMonth()+1)+'月'+dd.getDate()+'日 · 周'+WD[dd.getDay()]+'</div>'+
@@ -1293,6 +1321,7 @@ function stageTree(g,pid,depth){
 }
 function ptRow(t){
   var when=t.done?('已完成 · '+(t.doneDate||'')):(t.planDate?dayLabel(t.planDate)+' · '+t.planDate:'未安排');
+  var tr=timeRange(t); if(tr) when+=' · '+tr;
   return '<div class="pt">' +
     '<button class="pt-c'+(t.done?' on':'')+'" data-act="toggle-pt" data-id="'+t.id+'" aria-label="'+(t.done?'撤销':'勾掉')+'">✓</button>' +
     '<button class="pt-t'+(t.done?' on':'')+'" data-act="toggle-pt" data-id="'+t.id+'">'+esc(t.title)+'</button>' +
@@ -1315,7 +1344,9 @@ function stageBlock(g,st,depth){
       : '<div class="st-empty">这个阶段还是空的。加一件小事，或再分一个子阶段。</div>';
     var add=openAdd==='pt:'+st.id
       ? '<div class="st-form"><input class="st-in" id="ptName" placeholder="例如：过完第三章" enterkeyhint="done">' +
-          '<button class="st-ok" data-act="add-pt" data-sid="'+st.id+'" data-gid="'+g.id+'">加</button></div>'
+          '<button class="st-ok" data-act="add-pt" data-sid="'+st.id+'" data-gid="'+g.id+'">加</button></div>'+
+          '<div class="f-row" style="margin:6px 0 0"><div class="f-col"><label class="f-label" for="ptStart">开始（可选）</label><input class="f-in" id="ptStart" type="time"></div>'+
+          '<div class="f-col"><label class="f-label" for="ptEnd">结束（可选）</label><input class="f-in" id="ptEnd" type="time"></div></div>'
       : '<button class="st-add" data-act="open-pt" data-sid="'+st.id+'" data-gid="'+g.id+'"><b>＋</b>加一件</button>';
     var sub=openAdd==='substage:'+st.id
       ? '<div class="st-form"><input class="st-in" id="subName" placeholder="子阶段名，例如：第一轮 · 过课本" enterkeyhint="done">' +
@@ -1662,8 +1693,11 @@ document.addEventListener('click',function(e){
       var etitle=val('editTitle'), emins=parseInt(val('editMins'),10), edate=val('editDate');
       if(!etitle){ toast('任务名不能为空'); return; }
       if(!(emins>=5&&emins<=600)){ toast('预计时间填 5 到 600 分钟'); return; }
+      var ets=val('editStart')||'', ete=val('editEnd')||'';
+      if(ets&&ete&&ete<ets){ toast('结束时间要比开始晚'); return; }
       var eold=et.planDate;
       et.title=etitle; et.mins=emins; et.first=val('editFirst')||'先做最小的一步';
+      et.ts=ets; et.te=ete;
       et.planDate=edate; et.slot=edate===TODAY?'today':'pool';
       if(eold!==edate){
         state.history.push({id:uid('h'),type:'adjust',taskId:id,title:etitle,date:localStamp(),from:eold,to:edate});
@@ -1811,8 +1845,10 @@ document.addEventListener('click',function(e){
       var asid=el.getAttribute('data-sid'), agid=el.getAttribute('data-gid');
       var atx=val('ptName');
       if(!atx){ toast('先写一件要做的事'); return; }
+      var ats=val('ptStart')||'', ate=val('ptEnd')||'';
+      if(ats&&ate&&ate<ats){ toast('结束时间要比开始晚'); return; }
       state.tasks.push({ id:uid('t'), g:agid, stage:asid, title:atx, mins:30,
-        first:'先做最小的一步', slot:'pool', planDate:'', doneDate:'', done:false, steps:[], deps:[], from:'manual' });
+        first:'先做最小的一步', slot:'pool', planDate:'', doneDate:'', done:false, steps:[], deps:[], from:'manual', ts:ats, te:ate });
       save(); openAdd='pt:'+asid; openStage=asid; render();
       var pin2=$('ptName'); if(pin2) pin2.focus();
       toast('加上了');
@@ -1824,8 +1860,10 @@ document.addEventListener('click',function(e){
     case 'add-day':
       var dtx=val('dayName'), ddate=el.getAttribute('data-date')||viewDate;
       if(!dtx){ toast('先写一件要做的事'); return; }
+      var dts=val('dayStart')||'', dte=val('dayEnd')||'';
+      if(dts&&dte&&dte<dts){ toast('结束时间要比开始晚'); return; }
       state.tasks.push({ id:uid('t'), g:'', stage:'', title:dtx, mins:30,
-        first:'先做最小的一步', slot:'today', planDate:ddate, doneDate:'', done:false, steps:[], deps:[], from:'manual' });
+        first:'先做最小的一步', slot:'today', planDate:ddate, doneDate:'', done:false, steps:[], deps:[], from:'manual', ts:dts, te:dte });
       save(); openAdd='day:'+ddate; render(); toast('加到这一天了，不绑目标也算数');
       var din2=$('dayName'); if(din2) din2.focus();
       break;
