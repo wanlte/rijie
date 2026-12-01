@@ -542,6 +542,8 @@ textarea.f-in{min-height:96px;resize:vertical;}
 .day-btn.on b,.day-btn.on span{color:var(--cyan);}
 .day-btn.past{opacity:.58;}
 .day-btn.has{box-shadow:inset 0 -2px 0 rgba(124,92,255,.55);}
+.day-nav{flex:0 0 34px;display:flex;align-items:center;justify-content:center;font-size:16px;color:var(--muted);}
+.day-nav:active{border-color:rgba(34,211,238,.5);color:var(--cyan);}
 .soft-note{margin:12px 0;padding:13px 14px;border:1px solid rgba(34,211,238,.16);border-radius:13px;background:rgba(34,211,238,.045);font-size:12.5px;line-height:1.75;color:var(--muted);}
 .soft-note b{display:block;color:var(--text);font-size:13.5px;font-weight:600;margin-bottom:3px;}
 .encourage{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0 0;padding:12px 14px;border-radius:13px;background:var(--glass);border:1px solid var(--stroke);}
@@ -664,6 +666,7 @@ function localStamp(d){
 }
 var TODAY=dOff(0);
 viewDate=TODAY;
+var stripShift=0;
 function uid(p){ return p+Math.random().toString(36).slice(2,8); }
 function esc(s){
   return String(s==null?'':s).replace(/[&<>"']/g,function(c){
@@ -1036,12 +1039,16 @@ function emptyBox(icon,title,text,btn){
 
 function dateStrip(){
   var bt=state.today||TODAY;
+  var start=-1+stripShift;
   var dates=[];
-  for(var i=-1;i<=14;i++){
+  dates.push('<button class="day-btn day-nav" data-act="strip-prev" aria-label="往前翻一周">‹</button>');
+  for(var i=start;i<=start+15;i++){
     var ds=addDays(bt,i), dd=new Date(ds+'T12:00:00'), n=dayTasks(ds).length;
     dates.push('<button class="day-btn'+(ds===viewDate?' on':'')+(ds<TODAY?' past':'')+(n?' has':'')+'" data-act="view-date" data-date="'+ds+'">'+
-      '<b>'+dd.getDate()+'</b><span>'+(ds===TODAY?'今天':(i===0?'昨天':'周'+WD[dd.getDay()]))+'</span></button>');
+      '<b>'+dd.getDate()+'</b><span>'+(ds===TODAY?'今天':(ds===addDays(bt,-1)?'昨天':'周'+WD[dd.getDay()]))+'</span></button>');
   }
+  dates.push('<button class="day-btn day-nav" data-act="strip-next" aria-label="往后翻一周">›</button>');
+  if(stripShift!==0) dates.push('<button class="day-btn day-nav" data-act="strip-today">回今天</button>');
   return '<div class="day-scroll" id="dayScroll">'+dates.join('')+'</div>';
 }
 
@@ -1685,6 +1692,9 @@ document.addEventListener('click',function(e){
   switch(act){
     case 'goto': go(el.getAttribute('data-view')); break;
     case 'view-date': viewDate=el.getAttribute('data-date'); pendingDel=null; render(); break;
+    case 'strip-prev': stripShift-=7; render(); break;
+    case 'strip-next': stripShift+=7; render(); break;
+    case 'strip-today': stripShift=0; viewDate=TODAY; render(); break;
     case 'next-cheer': cheerIndex++; render(); break;
     case 'badge-range': badgeRange=el.getAttribute('data-range'); render(); break;
     case 'edit-pt': openEdit(id); break;
