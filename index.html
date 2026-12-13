@@ -448,6 +448,22 @@ textarea.f-in{min-height:96px;resize:vertical;}
 .wk-form select.st-in{flex:0 0 96px;font-size:13px;}
 .wk-form input[type=number].st-in{flex:0 0 70px;font-size:14px;}
 
+/* ===== 每日重复任务 ===== */
+.habit-list{display:flex;flex-direction:column;gap:9px;margin-bottom:4px;}
+.habit{display:flex;align-items:flex-start;gap:11px;padding:13px 14px;background:#fff;border:1px solid var(--stroke);border-radius:13px;box-shadow:var(--shadow);}
+.habit.done{opacity:.7;}
+.h-check{flex:0 0 24px;height:24px;margin-top:1px;border-radius:8px;border:1.5px solid var(--stroke-2);background:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;color:transparent;transition:all .18s;}
+.h-check.on{background:rgba(18,183,106,.12);border-color:rgba(18,183,106,.55);color:var(--ok);}
+.h-body{flex:1;min-width:0;}
+.h-name{font-size:14.5px;font-weight:600;line-height:1.5;color:var(--text);}
+.habit.done .h-name{color:var(--muted);text-decoration:line-through;text-decoration-color:rgba(16,24,40,.25);}
+.h-meta{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:4px;font-family:var(--mono);font-size:10.5px;color:var(--dim);}
+.h-meta button{font-family:var(--mono);font-size:10.5px;color:var(--muted);min-height:28px;padding:0 2px;}
+.h-meta button.danger{color:var(--danger);}
+.wd-row{display:flex;gap:7px;margin:2px 0 4px;}
+.wd{flex:1;min-height:38px;border:1px solid var(--stroke);border-radius:10px;background:#fff;color:var(--muted);font-size:13px;}
+.wd.on{background:rgba(62,99,221,.09);border-color:var(--violet);color:var(--violet);font-weight:600;}
+
 /* ===== 成就 ===== */
 .ledger{padding:16px 15px;border-radius:var(--r);background:var(--glass);border:1px solid var(--stroke);box-shadow:var(--shadow);}
 .lv-top{display:flex;align-items:baseline;justify-content:space-between;}
@@ -734,6 +750,90 @@ function weekProgress(w){
 function weeksOf(parentId, ws){
   return state.weeks.filter(function(w){ return w.parent===parentId && w.weekStart===ws; });
 }
+
+/* ----- 每日重复任务（习惯） ----- */
+function habitDue(h,ds){
+  var dow=new Date(ds+'T12:00:00').getDay();
+  return (h.days||[]).indexOf(dow)>=0;
+}
+function habitDone(h,ds){ return !!(h.done && h.done[ds]); }
+function habitStreak(h){
+  var n=0, d=TODAY;
+  if(!habitDone(h,TODAY)) d=addDays(TODAY,-1); /* 今天还没打卡不打断连续 */
+  for(var i=0;i<400;i++){
+    if(!habitDue(h,d)){ d=addDays(d,-1); continue; }
+    if(habitDone(h,d)){ n++; d=addDays(d,-1); }
+    else break;
+  }
+  return n;
+}
+function habitById(id){ return state.habits.filter(function(h){ return h.id===id; })[0]||null; }
+function toggleHabit(id,ds){
+  var h=habitById(id); if(!h) return;
+  var hid='habit:'+id+':'+ds;
+  if(habitDone(h,ds)){
+    delete h.done[ds];
+    state.points=Math.max(0,state.points-15);
+    state.history=state.history.filter(function(x){ return !(x.type==='done'&&x.taskId===hid); });
+    toast('已撤销打卡');
+  } else {
+    h.done[ds]=true;
+    state.points+=15;
+    if(!state.history.some(function(x){ return x.type==='done'&&x.taskId===hid; }))
+      state.history.push({id:uid('h'),type:'done',taskId:hid,title:h.name,date:ds,mins:h.mins||15});
+    toast('每日任务 +15');
+  }
+  save(); render();
+}
+function weekChips(selected){
+  var names=['日','一','二','三','四','五','六'];
+  return '<div class="wd-row">'+names.map(function(n,i){
+    var on=(selected||[0,1,2,3,4,5,6]).indexOf(i)>=0;
+    return '<button type="button" class="wd'+(on?' on':'')+'" data-act="wd-toggle" data-day="'+i+'">'+n+'</button>';
+  }).join('')+'</div>';
+}
+function readWeekDays(){
+  var days=[];
+  document.querySelectorAll('.wd.on').forEach(function(b){ days.push(parseInt(b.getAttribute('data-day'),10)); });
+  return days;
+}
+function habitForm(){
+  return '<div class="form" style="margin:10px 0 2px">' +
+    '<label class="f-label" for="habitName">每日任务名</label><input class="f-in" id="habitName" placeholder="例如：背 30 个单词" enterkeyhint="done">'+
+    '<label class="f-label" for="habitMins">预计分钟</label><input class="f-in" id="habitMins" type="number" min="5" max="300" value="15">'+
+    '<label class="f-label">重复星期</label>'+weekChips([0,1,2,3,4,5,6])+
+    '<div class="f-acts" style="margin-top:12px"><button class="btn" data-act="add-habit">加上</button>'+
+    '<button class="btn ghost" data-act="close-habit-form">取消</button></div></div>';
+}
+function habitRow(h,ds){
+  var done=habitDone(h,ds), st=habitStreak(h);
+  return '<div class="habit'+(done?' done':'')+'">' +
+    '<button class="h-check'+(done?' on':'')+'" data-act="toggle-habit" data-id="'+h.id+'" data-date="'+ds+'" aria-label="打卡">✓</button>' +
+    '<div class="h-body"><div class="h-name">'+esc(h.name)+'</div>' +
+    '<div class="h-meta">'+(h.mins||15)+' 分 · 连续 '+st+' 天' +
+      '<button data-act="edit-habit" data-id="'+h.id+'">编辑</button>' +
+      '<button class="danger" data-act="del-habit" data-id="'+h.id+'">'+(pendingDel==='h:'+h.id?'再点删除':'删除')+'</button>' +
+    '</div></div></div>';
+}
+function openHabitEdit(id){
+  var h=habitById(id); if(!h) return;
+  modalId='habit:'+id;
+  openModal('<div class="sheet-t">编辑每日任务</div>'+
+    '<label class="f-label" for="editHabitName">名称</label><input class="f-in" id="editHabitName" value="'+esc(h.name)+'">'+
+    '<label class="f-label" for="editHabitMins">预计分钟</label><input class="f-in" id="editHabitMins" type="number" min="5" max="300" value="'+h.mins+'">'+
+    '<label class="f-label">重复星期</label>'+weekChips(h.days)+
+    '<button class="btn" style="width:100%;margin-top:14px" data-act="save-habit" data-id="'+id+'">保存</button>'+
+    '<button class="sheet-x" data-act="del-habit" data-id="'+id+'">删除这个每日任务</button>');
+}
+function habitSection(ds){
+  var due=state.habits.filter(function(h){ return habitDue(h,ds); });
+  var rows=due.length?due.map(function(h){ return habitRow(h,ds); }).join('')
+    : '<div class="st-empty">这一天没有安排每日任务。</div>';
+  var form=openAdd==='habit'?habitForm()
+    : '<button class="add-stage" data-act="open-habit-form" style="margin-top:10px"><b>＋</b>新建每日任务（每天重复）</button>';
+  return '<div class="seclabel"><span>每日任务</span><em>重复打卡 · 连续天数</em></div>'+
+    '<div class="habit-list">'+rows+'</div>'+form;
+}
 function uid(p){ return p+Math.random().toString(36).slice(2,8); }
 function esc(s){
   return String(s==null?'':s).replace(/[&<>"']/g,function(c){
@@ -745,12 +845,13 @@ function val(id){ var e=$(id); return e ? e.value.trim() : ''; }
 
 /* ===================== 状态 ===================== */
 function blank(){
-  return { today:TODAY, points:0, checks:[], weekLog:{}, note:'', goals:[], tasks:[], weeks:[],
+  return { today:TODAY, points:0, checks:[], weekLog:{}, note:'', goals:[], tasks:[], weeks:[], habits:[],
     lastRun:null, history:[], journal:[], startedAt:TODAY, goalSort:'manual' };
 }
 var cloudHasData=false;
 function isEmptyState(s){
   return !s || (!(s.goals&&s.goals.length) && !(s.tasks&&s.tasks.length) && !(s.weeks&&s.weeks.length) &&
+    !(s.habits&&s.habits.length) &&
     !(s.history&&s.history.length) && !(s.journal&&s.journal.length));
 }
 function timeRange(t){
@@ -782,6 +883,13 @@ function fixState(s){
     w.target = parseInt(w.target,10)>0 ? parseInt(w.target,10) : 3;
     w.note = w.note || '';
     w.done = !!w.done;
+  });
+  s.habits = Array.isArray(s.habits) ? s.habits : [];
+  s.habits.forEach(function(h){
+    h.name = h.name || '每日任务';
+    h.mins = parseInt(h.mins,10)>0 ? parseInt(h.mins,10) : 15;
+    h.days = Array.isArray(h.days) && h.days.length ? h.days : [0,1,2,3,4,5,6];
+    h.done = (h.done && typeof h.done==='object') ? h.done : {};
   });
   s.goals.forEach(function(g){
     g.type = g.type || '';
@@ -1265,6 +1373,7 @@ function renderToday(){
     (isToday&&missed.length?'<div class="soft-note"><b>有 '+missed.length+' 件事还没完成，不用急着补。</b>计划可以变，你没被扣分。挑一件重新安排，或者先把它缩小。</div>':'')+
     '<div class="encourage"><p>'+esc(CHEERS[cheerIndex%CHEERS.length])+'</p><button data-act="next-cheer">换一句</button></div>'+
     dayAdd+
+    habitSection(viewDate)+
     (total?'<div class="seclabel"><span>'+dayName+'清单</span><em>'+(done===total?'已完成':'按自己的节奏来')+'</em></div>'+rows:
       emptyBox('',dayName+'留点空白','空白也可以是休息。想安排时，直接加一件，或从目标里挑一件小事。','<button class="btn" data-act="goto" data-view="goals">去目标里挑</button>'))+ticket;
 }
@@ -2183,6 +2292,40 @@ document.addEventListener('click',function(e){
         state.tasks.forEach(function(x){ if(x.wk===dwid) x.wk=''; });
         if(openWeek===dwid) openWeek=null;
         pendingDel=null; save(); render(); toast('周目标已删除，任务保留');
+      }
+      break;
+    /* ----- 每日重复任务 ----- */
+    case 'open-habit-form': openAdd='habit'; pendingDel=null; render(); var hn=$('habitName'); if(hn) hn.focus(); break;
+    case 'close-habit-form': openAdd=null; render(); break;
+    case 'wd-toggle': el.classList.toggle('on'); break;
+    case 'add-habit':
+      var hname=val('habitName');
+      if(!hname){ toast('先写每日任务名'); return; }
+      var hmins=parseInt(val('habitMins'),10)||15;
+      var hdays=readWeekDays();
+      if(!hdays.length){ toast('至少选一个重复日'); return; }
+      state.habits.push({id:uid('h'),name:hname,mins:hmins,days:hdays,done:{}});
+      openAdd=null; save(); render(); toast('每日任务已加上，到点会出现在日程');
+      break;
+    case 'toggle-habit': toggleHabit(el.getAttribute('data-id'), el.getAttribute('data-date')||viewDate); break;
+    case 'edit-habit': openHabitEdit(el.getAttribute('data-id')); break;
+    case 'save-habit':
+      var sh=habitById(el.getAttribute('data-id'));
+      if(!sh) break;
+      var shname=val('editHabitName');
+      if(!shname){ toast('名称不能为空'); return; }
+      var shdays=readWeekDays();
+      if(!shdays.length){ toast('至少选一个重复日'); return; }
+      sh.name=shname; sh.mins=parseInt(val('editHabitMins'),10)||15; sh.days=shdays;
+      save(); closeModal(); render(); toast('每日任务已更新');
+      break;
+    case 'del-habit':
+      var dhid=el.getAttribute('data-id');
+      if(pendingDel!=='h:'+dhid){ pendingDel='h:'+dhid; render(); toast('再点一次删除'); }
+      else {
+        state.habits=state.habits.filter(function(x){ return x.id!==dhid; });
+        state.history=state.history.filter(function(x){ return !(x.type==='done'&&String(x.taskId).indexOf('habit:'+dhid+':')===0); });
+        pendingDel=null; save(); closeModal(); render(); toast('每日任务已删除');
       }
       break;
     case 'export': exportData(); break;
